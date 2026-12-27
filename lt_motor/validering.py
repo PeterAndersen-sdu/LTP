@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from lt_motor.del_a import Parametre, beregn_bolig, DOK_EXCEL, GT
-from lt_motor.excel_udtraek import udtraek_alle
+from lt_motor.excel_udtraek import udtraek_alle, excel_uden_bbr
 
 ROD = Path(__file__).resolve().parent.parent
 GT_CSV = ROD / "data" / "ground_truth_70_40_20_gulvvarme.csv"
@@ -63,6 +63,11 @@ def koer_scenarie(boliger, gt, ov, p: Parametre) -> pd.DataFrame:
             "adresse": a,
             "kildefil": b["kildefil"],
             "opfoerelsesaar_excel": b["opfoerelsesaar"],
+            "bbr_opfoerelsesaar": b.get("bbr_opfoerelsesaar"),
+            "bbr_ombygningsaar": b.get("bbr_ombygningsaar"),
+            "bbr_boligareal_m2": b.get("bbr_boligareal_m2"),
+            "bbr_kaelderareal_m2": b.get("bbr_kaelderareal_m2"),
+            "postnummer": b.get("postnummer"),
             "opfoerelsesaar_brugt": r["grundlag"]["aar"],
             "opfoerelsesaar_kilde": r["grundlag"]["aar_kilde"],
             "opvarmet_areal_brugt_m2": r["grundlag"]["areal"],
@@ -116,9 +121,17 @@ def datadaekning(boliger) -> pd.DataFrame:
     raekker = []
     for b in boliger:
         row = {"adresse": b["adresse"], "kildefil": b["kildefil"], "beregningsfane": b["beregningsfane"],
-               "opfoerelsesaar": b["opfoerelsesaar"] if b["opfoerelsesaar"] else "MANGLER",
+               "opfoerelsesaar_excel": b["opfoerelsesaar"] if b["opfoerelsesaar"] else "MANGLER",
+               "bbr_opfoerelsesaar": b.get("bbr_opfoerelsesaar") if b.get("bbr_opfoerelsesaar") is not None else "MANGLER",
+               "bbr_ombygningsaar": b.get("bbr_ombygningsaar") if b.get("bbr_ombygningsaar") is not None else ("None" if b.get("bbr_kilde") else "MANGLER"),
+               "opfoerelsesaar_brugt": b["opfoerelsesaar"] or b.get("bbr_opfoerelsesaar") or "MANGLER",
+               "opfoerelsesaar_kilde": ("Dokumenteret fra Excel" if b["opfoerelsesaar"]
+                                        else ("Dokumenteret fra BBR" if b.get("bbr_opfoerelsesaar") else "Egen antagelse")),
                "opvarmet_areal_screening_m2": b["opvarmet_areal_m2"] if b["opvarmet_areal_m2"] else "MANGLER",
                "sum_rumareal_m2": round(b["sum_rumareal_m2"], 1),
+               "bbr_boligareal_m2": b.get("bbr_boligareal_m2") if b.get("bbr_boligareal_m2") is not None else "MANGLER",
+               "bbr_kaelderareal_m2": b.get("bbr_kaelderareal_m2") if b.get("bbr_kaelderareal_m2") is not None else ("None" if b.get("bbr_kilde") else "MANGLER"),
+               "postnummer": b.get("postnummer") or "MANGLER",
                "antal_rum": len(b["rum"])}
         for komp in ("Tag og loft", "Ydervægge", "Gulve", "Vinduer", "Døre", "Ovenlys"):
             el = [e for e in b["elementer"] if e["komponent"] == komp]
@@ -146,11 +159,38 @@ def datadaekning(boliger) -> pd.DataFrame:
     return pd.DataFrame(raekker)
 
 
+def opdelt_gulvvarme(df: pd.DataFrame) -> pd.DataFrame:
+    grupper = [
+        ("alle 13", df),
+        ("gulvvarme nej (kun radiatorer registreret)", df[df["GT_gulvvarme_status"] == "nej"]),
+        ("gulvvarme ja/sandsynlig", df[df["GT_gulvvarme_status"] != "nej"]),
+        ("gulvvarmeandel < 10 %", df[df["gulvvarme_andel_pct"] < 10]),
+        ("gulvvarmeandel >= 10 %", df[df["gulvvarme_andel_pct"] >= 10]),
+    ]
+    raekker = []
+    for navn, del_ in grupper:
+        if len(del_) == 0:
+            continue
+        for est in ("Min", "Max", "Middel"):
+            for ref in ("samlet", "kun_radiatorer"):
+                k = noegletal(del_, est, ref)
+                raekker.append({
+                    "gruppe": navn, "estimat": est, "reference": ref, "n": k["n"],
+                    "bias": round(k["bias_W"]),
+                    "bias_pct": round(k["bias_pct"], 1),
+                    "MAE": round(k["MAE_W"]),
+                    "MAPE": round(k["MAPE_pct"], 1),
+                    "RMSE": round(k["RMSE_W"]),
+                    "r": None if k["korrelation"] is None else round(k["korrelation"], 2),
+                })
+    return pd.DataFrame(raekker)
+
+
 def main():
     os.makedirs(UD, exist_ok=True)
     boliger, gt, ov = indlaes()
     with open(ROD / "data" / "excel_udtraek_13_boliger.json", "w", encoding="utf-8") as fh:
-        json.dump(boliger, fh, ensure_ascii=False, indent=1, default=str)
+        json.dump(excel_uden_bbr(boliger), fh, ensure_ascii=False, indent=1, default=str)
     dd = datadaekning(boliger)
     dd.to_csv(UD / "datadaekning_13_boliger.csv", index=False)
 
@@ -165,6 +205,7 @@ def main():
             for ref in ("samlet", "kun_radiatorer"):
                 alle_n.append({"scenarie": navn, **noegletal(df, est, ref)})
         if navn == "S0_baseline_LTReady":
+            opdelt_gulvvarme(df).to_csv(UD / "validering_S0_opdelt_gulvvarme.csv", index=False)
             for b in boliger:
                 o = ov[ov["adresse"] == b["adresse"]]
                 r = beregn_bolig(b, p, o["anlaegstype_screening"].iloc[0] if len(o) else None)

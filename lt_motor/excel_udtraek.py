@@ -29,6 +29,15 @@ import openpyxl
 
 ROD = Path(__file__).resolve().parent.parent
 DATA = ROD / "data"
+BBR_JSON = DATA / "bbr_6_boliger.json"
+BBR_FELTER = (
+    "bbr_opfoerelsesaar",
+    "bbr_ombygningsaar",
+    "bbr_boligareal_m2",
+    "bbr_kaelderareal_m2",
+    "postnummer",
+    "bbr_kilde",
+)
 
 
 def _sti_fra_env(navn: str, standard: Path) -> Path:
@@ -210,8 +219,49 @@ def udtraek_bolig(path: str) -> dict:
     return bolig
 
 
+def indlaes_bbr(sti: str | Path | None = None) -> dict:
+    """Dokumenterede BBR-felter for de 6 boliger uden opførelsesår i Excel."""
+    sti = Path(sti) if sti is not None else BBR_JSON
+    if not sti.is_file():
+        return {"kilde": "Dokumenteret fra BBR", "boliger": {}}
+    with open(sti, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def anvend_bbr(boliger: list, bbr: dict | None = None) -> list:
+    """Læg BBR-metadata på uden at overskrive Excel-felter som opfoerelsesaar."""
+    bbr = bbr if bbr is not None else indlaes_bbr()
+    kilde = bbr.get("kilde", "Dokumenteret fra BBR")
+    opslag = bbr.get("boliger") or {}
+    ud = []
+    for b in boliger:
+        b2 = dict(b)
+        rec = opslag.get(b2["adresse"])
+        if rec:
+            for felt in ("bbr_opfoerelsesaar", "bbr_ombygningsaar", "bbr_boligareal_m2",
+                         "bbr_kaelderareal_m2", "postnummer"):
+                b2[felt] = rec.get(felt)
+            b2["bbr_kilde"] = kilde
+        else:
+            for felt in BBR_FELTER:
+                b2.setdefault(felt, None)
+        ud.append(b2)
+    return ud
+
+
+def excel_uden_bbr(boliger: list) -> list:
+    """Fjern BBR-overlay, så Excel-cachen kun indeholder udtræk fra arkene."""
+    ud = []
+    for b in boliger:
+        ud.append({k: v for k, v in b.items() if k not in BBR_FELTER})
+    return ud
+
+
 def udtraek_alle(mappe: str | None = None, cache: str | Path | None = None) -> list:
-    """Læs de 13 Excel-ark, hvis de findes; ellers den gemte JSON-cache i data/."""
+    """Læs de 13 Excel-ark, hvis de findes; ellers den gemte JSON-cache i data/.
+
+    BBR-felter lægges på bagefter og overskriver ikke Excel-opførelsesår.
+    """
     mappe = mappe or KILDE_MAPPE
     cache_sti = Path(cache) if cache is not None else UDTRAEK_JSON
     filer = []
@@ -221,10 +271,10 @@ def udtraek_alle(mappe: str | None = None, cache: str | Path | None = None) -> l
             if os.path.basename(f) not in UDELAD
         ]
     if filer:
-        return [udtraek_bolig(f) for f in filer]
+        return anvend_bbr([udtraek_bolig(f) for f in filer])
     if cache_sti.is_file():
         with open(cache_sti, encoding="utf-8") as fh:
-            return json.load(fh)
+            return anvend_bbr(json.load(fh))
     raise FileNotFoundError(
         f"Ingen Excel-ark i {mappe} og ingen cache {cache_sti}. "
         "Læg de 13 ark i kildemappen, eller sæt LTP_EXCEL_MAPPE / LTP_UDTRAEK_JSON."
@@ -242,7 +292,8 @@ if __name__ == "__main__":
     ud_sti = Path(args.ud)
     ud_sti.parent.mkdir(parents=True, exist_ok=True)
     with open(ud_sti, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=1, default=str)
+        json.dump(excel_uden_bbr(data), fh, ensure_ascii=False, indent=1, default=str)
     for b in data:
-        print(b["adresse"], b["opfoerelsesaar"], b["opvarmet_areal_m2"], round(b["sum_rumareal_m2"], 1),
+        print(b["adresse"], b["opfoerelsesaar"], b.get("bbr_opfoerelsesaar"),
+              b["opvarmet_areal_m2"], round(b["sum_rumareal_m2"], 1),
               len(b["rum"]), len(b["elementer"]), b["ark_total_varmetab_W"], b["ark_design"])
