@@ -17,7 +17,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from lt_motor.del_a import Parametre, beregn_bolig, DOK_EXCEL, LTREADY, ANTAGELSE, GT
+from lt_motor.del_a import Parametre, beregn_bolig, DOK_EXCEL, DOK_BBR, LTREADY, ANTAGELSE, GT
 from lt_motor.excel_udtraek import udtraek_alle
 from lt_motor.validering import koer_scenarie, noegletal, datadaekning, GT_CSV, OVERBLIK_CSV
 
@@ -25,7 +25,7 @@ ROD = Path(__file__).resolve().parent
 
 st.set_page_config(page_title="LT-screening – LTReady Del A", layout="wide")
 
-KILDE_FARVE = {DOK_EXCEL: "#1f77b4", LTREADY: "#2ca02c", ANTAGELSE: "#ff7f0e", GT: "#d62728", "Beregnet": "#7f7f7f"}
+KILDE_FARVE = {DOK_EXCEL: "#1f77b4", DOK_BBR: "#17becf", LTREADY: "#2ca02c", ANTAGELSE: "#ff7f0e", GT: "#d62728", "Beregnet": "#7f7f7f"}
 
 
 @st.cache_data(show_spinner=False)
@@ -74,8 +74,8 @@ with st.sidebar.expander("Designtemperaturer (A4/A5)", expanded=True):
 with st.sidebar.expander("Byggeskik og opførelsesår (A3)", expanded=False):
     a3k = st.radio("A3-korrektion (Design U = max(U_Excel, byggeskik))", ["ltready", "fra"],
                    format_func=lambda x: "LTReady-standard (til)" if x == "ltready" else "Fra (brug U fra Excel)")
-    antaget_aar = st.slider("Antaget opførelsesår når det mangler i Excel", 1955, 1976, 1966, 1,
-                            help="Mangler for Elmehusene 2/114/144/193 og Pilehusene 6/152. Egen antagelse.")
+    antaget_aar = st.slider("Antaget opførelsesår når både Excel og BBR mangler", 1955, 1976, 1966, 1,
+                            help="Baseline bruger Excel-år eller dokumenteret BBR-år. Slideren gælder kun, hvis begge kilder mangler.")
     mangl_u = st.radio("Elementer med areal men uden U-værdi i Excel", ["udelad", "byggeskik_min", "byggeskik_max"],
                        format_func=lambda x: {"udelad": "Udelad (som Excel selv)", "byggeskik_min": "Sæt byggeskik-min", "byggeskik_max": "Sæt byggeskik-max"}[x])
 with st.sidebar.expander("Manglende EMO-XML-felter: B-faktor, linjetab, ventilation", expanded=True):
@@ -115,13 +115,15 @@ if brug_fr_override and p.t_retur_override is not None and p.t_retur_override <=
 
 st.sidebar.markdown("---")
 st.sidebar.markdown("**Kilde-mærkning**")
-st.sidebar.markdown(" ".join(kilde_badge(k) for k in (DOK_EXCEL, LTREADY, ANTAGELSE, GT)), unsafe_allow_html=True)
+st.sidebar.markdown(" ".join(kilde_badge(k) for k in (DOK_EXCEL, DOK_BBR, LTREADY, ANTAGELSE, GT)), unsafe_allow_html=True)
 
 df = koer_scenarie(boliger, gt, ov, p)
 df_basis = koer_scenarie(boliger, gt, ov, Parametre())
 
 st.title("LT-screening: LTReady Del A valideret mod 13 bekræftede boliger i Albertslund")
 st.caption("Fase 1: Peters egne Excel-ark (LTP-screeninger) som primært input til A3 → A4 → A5. "
+           "Når Screening mangler opførelsesår, bruges dokumenteret BBR-år. "
+           "Opvarmet areal er Screening eller sum af rumarealer; BBR-boligareal og BBR-kælderareal vises som reference. "
            "Ground truth = Peters registrerede varmefladeydelse ved 70/40/20.")
 
 faner = st.tabs(["1. Overblik & validering", "2. Trin-for-trin inspektion", "3. Følsomhedsanalyse",
@@ -149,15 +151,27 @@ with faner[0]:
                        f"ground truth inden for LTReady Min–Max: {k['indenfor_GT_MinMax_interval']} af {k['n']} boliger")
 
     st.subheader("Sammenligning pr. bolig")
-    vis = df[["adresse", "opfoerelsesaar_excel", "opfoerelsesaar_brugt", "opfoerelsesaar_kilde",
+    vis = df[["adresse", "opfoerelsesaar_excel", "bbr_opfoerelsesaar", "opfoerelsesaar_brugt", "opfoerelsesaar_kilde",
+              "opvarmet_areal_brugt_m2", "bbr_boligareal_m2", "bbr_kaelderareal_m2",
               "ark_varmetab_W", "LTReady_Current_varmetab_W", "LTReady_Min_design_varmetab_W", "LTReady_Max_design_varmetab_W",
               "LTReady_Min_70_40_20_W", "LTReady_Max_70_40_20_W", "LTReady_Middel_70_40_20_W",
               "GT_samlet_70_40_20_W", "GT_heraf_gulvvarme_W", "GT_kun_radiatorer_W", "gulvvarme_andel_pct", "GT_gulvvarme_status",
               "afv_Min_vs_samlet_pct", "afv_Max_vs_samlet_pct", "afv_Middel_vs_samlet_pct",
               "afv_Middel_vs_kun_radiatorer_pct"]].copy()
     vis["opfoerelsesaar_excel"] = vis["opfoerelsesaar_excel"].apply(lambda x: "MANGLER" if pd.isna(x) else str(int(x)))
+    vis["bbr_opfoerelsesaar"] = vis["bbr_opfoerelsesaar"].apply(lambda x: "MANGLER" if pd.isna(x) else str(int(x)))
+    vis["bbr_boligareal_m2"] = [
+        "MANGLER" if pd.isna(aar) else areal
+        for aar, areal in zip(df["bbr_opfoerelsesaar"], df["bbr_boligareal_m2"])
+    ]
+    vis["bbr_kaelderareal_m2"] = [
+        "MANGLER" if pd.isna(aar) else ("None" if pd.isna(kaelder) else kaelder)
+        for aar, kaelder in zip(df["bbr_opfoerelsesaar"], df["bbr_kaelderareal_m2"])
+    ]
     st.dataframe(vis.round(1), width="stretch", hide_index=True)
-    st.caption("Kolonner: ark_* og opførelsesår = dokumenteret fra Excel · LTReady_* = beregnet med Del A · GT_* = opmålt ground truth.")
+    st.caption("Kolonner: ark_* og opførelsesår i Excel = dokumenteret fra Excel · BBR-felter = dokumenteret fra BBR · "
+               "LTReady_* = beregnet med Del A · GT_* = opmålt ground truth. "
+               "Opvarmet areal er Screening eller sum af rumarealer; BBR-arealer er reference.")
 
     st.subheader("LTReady Del A vs. opmålt ground truth (ydelse ved 70/40/20)")
     fig = go.Figure()
@@ -240,6 +254,19 @@ with faner[1]:
     c[2].metric("GT samlet [W]", f"{g['samlet_70_40_20_W']:.0f}")
     c[3].metric("GT kun radiatorer [W]", f"{g['heraf_radiatorer_W']:.0f}")
     c[4].metric("GT gulvvarme [W]", f"{g['heraf_gulvvarme_W']:.0f}")
+    g_aar = r["grundlag"]
+    st.markdown(
+        f"**Opførelsesår brugt:** {g_aar['aar']} ({g_aar['aar_kilde']}) · "
+        f"**Excel-år:** {b.get('opfoerelsesaar') if b.get('opfoerelsesaar') else 'MANGLER'} · "
+        f"**BBR-år:** {b.get('bbr_opfoerelsesaar') if b.get('bbr_opfoerelsesaar') is not None else 'MANGLER'} · "
+        f"**BBR om-/tilbygget:** {b.get('bbr_ombygningsaar') if b.get('bbr_kilde') else 'MANGLER'}"
+    )
+    st.markdown(
+        f"**Opvarmet areal brugt:** {g_aar['areal']:.1f} m² ({'Screening' if b.get('opvarmet_areal_m2') else 'sum af rumarealer'}) · "
+        f"**BBR boligareal:** {b.get('bbr_boligareal_m2') if b.get('bbr_boligareal_m2') is not None else 'MANGLER'} m² · "
+        f"**BBR kælderareal:** {b.get('bbr_kaelderareal_m2') if b.get('bbr_kilde') else 'MANGLER'} · "
+        f"**Postnummer:** {b.get('postnummer') or 'MANGLER'}"
+    )
 
     for s in r["spor"]:
         with st.expander(f"{s['trin']}: {s['titel']}", expanded=(s["trin"] in ("A1–A2", "A4", "A5"))):
@@ -269,7 +296,11 @@ with faner[1]:
                 if navn == "emo_felter":
                     def farve(v):
                         return "background-color:#ffe0b2" if isinstance(v, str) and "MANGLER" in v else ""
-                    st.dataframe(tt.style.map(farve), width="stretch", hide_index=True)
+                    try:
+                        vis_emo = tt.style.map(farve)
+                    except (AttributeError, ImportError):
+                        vis_emo = tt
+                    st.dataframe(vis_emo, width="stretch", hide_index=True)
                 else:
                     st.dataframe(tt, width="stretch", hide_index=True)
 
@@ -357,8 +388,8 @@ with faner[3]:
 - **B-faktor**: findes ikke som felt. Arkets formler bruger dog reduceret temperaturdifferens for gulve mod jord (Tin − 8 °C) og for kælder (D8). Standard i motoren: B = 1,0 (egen antagelse).
 - **Linjetab (længde · ψ)**: findes ikke. Arket bruger et procenttillæg "Linjetab" (0,10–0,20), som bruges som dokumenteret standard.
 - **Ventilation (EMO-felter)**: findes ikke. LTReadys fallback 0,3 l/s pr. m² bruges som standard; arkets egen ventilationsberegning kan vælges.
-- **Opførelsesår**: mangler for Elmehusene 2, 114, 144, 193 og Pilehusene 6 og 152 → antaget 1966 (kan ændres).
-- **Opvarmet areal**: mangler i Screening for de samme 6 boliger → sum af rumarealer bruges.
+- **Opførelsesår**: mangler i Excel for Elmehusene 2, 114, 144, 193 og Pilehusene 6 og 152. Baseline bruger dokumenteret BBR-år (1968/1969 for Elmehusene, 1973 for Pilehusene).
+- **Opvarmet areal**: mangler i Screening for de samme 6 boliger → sum af rumarealer bruges. BBR-boligareal og BBR-kælderareal vises som reference. Pilehusene har 114 m² boligareal og 57 m² kælder; rumsummen er 163,9 m².
 - **Areal uden U-værdi**: nogle rækker har areal men ingen valgt type/U. De er ikke medregnet i arkets eget varmetab og udelades også i baseline.
 """)
     st.subheader("EMOData / energimærke")

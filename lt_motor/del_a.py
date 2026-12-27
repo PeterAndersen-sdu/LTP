@@ -12,6 +12,7 @@ Hvert trin gemmes som et "spor" (audit trail) med:
 
 Kilde-mærkninger (bruges konsekvent i motor, dashboard og rapport):
   DOK_EXCEL   = Dokumenteret fra Excel (Peters screeningsark)
+  DOK_BBR     = Dokumenteret fra BBR (Bygnings- og Boligregistret)
   LTREADY     = LTReady-standard (originalkodens konstanter/tabeller)
   ANTAGELSE   = Egen antagelse (bruges hvor Excel mangler EMO-XML-felter)
   GT          = Opmålt ground truth (Peters radiatorregistrering)
@@ -27,6 +28,7 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime
 
 DOK_EXCEL = "Dokumenteret fra Excel"
+DOK_BBR = "Dokumenteret fra BBR"
 LTREADY = "LTReady-standard"
 ANTAGELSE = "Egen antagelse"
 GT = "Opmålt ground truth"
@@ -113,7 +115,7 @@ class Parametre:
     tout_max_override: float | None = None
     t_frem_override: float | None = None
     t_retur_override: float | None = None
-    # Opførelsesår når det mangler i Excel (Egen antagelse). 1966 = typisk for de dokumenterede huse (1965-1967)
+    # Opførelsesår når både Excel og BBR mangler (Egen antagelse). Baseline bruger ikke denne værdi for de 13 boliger.
     antaget_opfoerelsesaar: int = 1966
     # A3-korrektion: 'ltready' = Design U = max(U_excel, byggeskik) ; 'fra' = brug U_excel direkte
     a3_korrektion: str = "ltready"
@@ -173,12 +175,25 @@ def _r(x, nd=3):
 # ---------------------------------------------------------------------------
 # A1/A2 – datagrundlag (Excel i stedet for EMOData)
 # ---------------------------------------------------------------------------
+def _fmt_bbr(vaerdi, enhed=""):
+    if vaerdi is None:
+        return "None"
+    if enhed:
+        return f"{vaerdi} {enhed}".strip()
+    return vaerdi
+
+
 def a1_a2_datagrundlag(bolig: dict, p: Parametre) -> dict:
-    aar = bolig.get("opfoerelsesaar")
-    if aar:
-        aar_brugt, aar_kilde, aar_det = int(aar), DOK_EXCEL, bolig.get("opfoerelsesaar_celle")
+    aar_excel = bolig.get("opfoerelsesaar")
+    aar_bbr = bolig.get("bbr_opfoerelsesaar")
+    if aar_excel:
+        aar_brugt, aar_kilde, aar_det = int(aar_excel), DOK_EXCEL, bolig.get("opfoerelsesaar_celle")
+    elif aar_bbr:
+        aar_brugt, aar_kilde = int(aar_bbr), DOK_BBR
+        aar_det = (f"BBR opførelsesår for {bolig['adresse']}, {bolig.get('postnummer') or 'ukendt postnummer'}; "
+                   "Excel-Screening har ikke udfyldt opførelsesår")
     else:
-        aar_brugt, aar_kilde, aar_det = int(p.antaget_opfoerelsesaar), ANTAGELSE, "Opførelsesår ikke udfyldt i Screening-fanen; antaget værdi (parameter)"
+        aar_brugt, aar_kilde, aar_det = int(p.antaget_opfoerelsesaar), ANTAGELSE, "Opførelsesår mangler i både Excel og BBR; antaget værdi (parameter)"
     areal = bolig.get("opvarmet_areal_m2")
     if areal:
         areal_brugt, areal_kilde, areal_det = float(areal), DOK_EXCEL, bolig.get("opvarmet_areal_celle")
@@ -200,8 +215,14 @@ def a1_a2_datagrundlag(bolig: dict, p: Parametre) -> dict:
         elem.append(e2)
 
     emo_felter = [
-        {"emo_xml_felt": "BBR/YearOfConstruction", "bruges_i": "A3, A4, A5", "excel_daekning": "Opførelsesår i Screening" if aar else "MANGLER i Excel", "haandtering": f"Brugt: {aar_brugt} ({aar_kilde})"},
-        {"emo_xml_felt": "Zone/TotalHeatedFloorArea", "bruges_i": "A4 (ventilation, fallback)", "excel_daekning": "Opvarmet areal i Screening" if areal else "MANGLER i Screening – sum af rumarealer brugt", "haandtering": f"Brugt: {_r(areal_brugt,1)} m² ({areal_kilde})"},
+        {"emo_xml_felt": "BBR/YearOfConstruction", "bruges_i": "A3, A4, A5",
+         "excel_daekning": "Opførelsesår i Screening" if aar_excel else ("MANGLER i Excel" + (f"; BBR {int(aar_bbr)}" if aar_bbr else "")),
+         "haandtering": f"Brugt: {aar_brugt} ({aar_kilde})"},
+        {"emo_xml_felt": "Zone/TotalHeatedFloorArea", "bruges_i": "A4 (ventilation, fallback)",
+         "excel_daekning": "Opvarmet areal i Screening" if areal else "MANGLER i Screening – sum af rumarealer brugt",
+         "haandtering": (f"Brugt: {_r(areal_brugt,1)} m² ({areal_kilde}). "
+                         f"BBR boligareal {_fmt_bbr(bolig.get('bbr_boligareal_m2'), 'm²')}, "
+                         f"BBR kælderareal {_fmt_bbr(bolig.get('bbr_kaelderareal_m2'), 'm²')} vises som reference og erstatter ikke Excel-rumsummen.")},
         {"emo_xml_felt": "BuildingPart Area/UValue (tag, ydervæg, gulv)", "bruges_i": "A3, A4", "excel_daekning": "Rumvis m² og U pr. komponent", "haandtering": "Brugt direkte"},
         {"emo_xml_felt": "Window Area/UValue/NumberOfWindows", "bruges_i": "A3, A4", "excel_daekning": "Rumvis m² og U for vinduer, døre, ovenlys", "haandtering": "Brugt direkte (Number = 1 pr. række, areal er samlet areal)"},
         {"emo_xml_felt": "BFactor (alle flader)", "bruges_i": "A4", "excel_daekning": "MANGLER som felt; arkets formler bruger dog reduceret ΔT for gulve/kælder", "haandtering": "Parameter (standard 1,0) eller udledt af arkets gulv-ΔT"},
@@ -213,15 +234,35 @@ def a1_a2_datagrundlag(bolig: dict, p: Parametre) -> dict:
     s = spor(
         "A1–A2", "Datagrundlag: Excel-ark i stedet for EMOData-opslag",
         r"\text{Inputdata pr. bolig fra fanerne Screening og Beregning/Calculations}",
-        [iv("Opførelsesår", aar_brugt, "år", aar_kilde, aar_det),
-         iv("Opvarmet areal", _r(areal_brugt, 1), "m²", areal_kilde, areal_det),
+        [iv("Opførelsesår brugt", aar_brugt, "år", aar_kilde, aar_det),
+         iv("Opførelsesår i Excel", int(aar_excel) if aar_excel else None, "år", DOK_EXCEL,
+            bolig.get("opfoerelsesaar_celle") or "Ikke udfyldt i Screening-fanen"),
+         iv("BBR opførelsesår", int(aar_bbr) if aar_bbr else None, "år", DOK_BBR if aar_bbr else DOK_EXCEL,
+            bolig.get("bbr_kilde") or "Ingen BBR-registrering lagt ind for denne bolig"),
+         iv("BBR om-/tilbygningsår", bolig.get("bbr_ombygningsaar"), "år", DOK_BBR if bolig.get("bbr_kilde") else DOK_EXCEL,
+            "Referencefelt; LTReady bruger opførelsesår, ikke ombygningsår"),
+         iv("Opvarmet areal brugt", _r(areal_brugt, 1), "m²", areal_kilde, areal_det),
+         iv("BBR boligareal", bolig.get("bbr_boligareal_m2"), "m²", DOK_BBR if bolig.get("bbr_kilde") else DOK_EXCEL,
+            "Referencefelt; erstatter ikke Excel-rumsummen som opvarmet areal"),
+         iv("BBR kælderareal", bolig.get("bbr_kaelderareal_m2"), "m²", DOK_BBR if bolig.get("bbr_kilde") else DOK_EXCEL,
+            "Referencefelt. Pilehusene har 57 m² kælder ud over 114 m² boligareal; Excel-rumsummen dækker det opvarmede areal"),
+         iv("Postnummer", bolig.get("postnummer"), "-", DOK_BBR if bolig.get("postnummer") else DOK_EXCEL,
+            bolig.get("bbr_kilde") or "Ikke lagt ind fra BBR"),
          iv("Antal rumrækker", len(bolig["rum"]), "-", DOK_EXCEL, bolig["beregningsfane"]),
          iv("Antal klimaskærmselementer", len(elem), "-", DOK_EXCEL, bolig["beregningsfane"]),
          iv("Elementer med areal men uden U-værdi", len(mangler), "-", DOK_EXCEL, ", ".join(m["areal_celle"] for m in mangler))],
         [], [],
         {"opfoerelsesaar_brugt": aar_brugt, "opfoerelsesaar_kilde": aar_kilde,
+         "opfoerelsesaar_excel": int(aar_excel) if aar_excel else None,
+         "bbr_opfoerelsesaar": int(aar_bbr) if aar_bbr else None,
+         "bbr_ombygningsaar": bolig.get("bbr_ombygningsaar"),
+         "bbr_boligareal_m2": bolig.get("bbr_boligareal_m2"),
+         "bbr_kaelderareal_m2": bolig.get("bbr_kaelderareal_m2"),
+         "postnummer": bolig.get("postnummer"),
          "opvarmet_areal_brugt_m2": areal_brugt, "opvarmet_areal_kilde": areal_kilde},
         ["LTReadys A1/A2 henter energimærke-ID og EMO-XML via EMOWeb (kræver login). I Fase 1 bruges Peters screeningsark som primært input.",
+         "Når Screening mangler opførelsesår, bruges dokumenteret BBR-opførelsesår. Excel-året overskrives ikke.",
+         "Opvarmet areal er Screening-areal eller sum af rumarealer. BBR-boligareal og BBR-kælderareal vises som reference.",
          "Felter som EMO-XML har, men Excel mangler, er listet i tabellen 'EMO-XML-felter'."],
         {"elementer": elem, "emo_felter": emo_felter, "screening_typer": bolig.get("screening_typer", [])},
     )

@@ -1,0 +1,49 @@
+{
+  "kilde": "Dokumenteret fra BBR",
+  "kommune": "Albertslund Kommune",
+  "postnummer": "2600 Glostrup",
+  "boliger": {
+    "Elmehusene 2": {
+      "bbr_opfoerelsesaar": 1968,
+      "bbr_ombygningsaar": 1984,
+      "bbr_boligareal_m2": 100,
+      "bbr_kaelderareal_m2": null,
+      "postnummer": "2600 Glostrup"
+    },
+    "Elmehusene 114": {
+      "bbr_opfoerelsesaar": 1969,
+      "bbr_ombygningsaar": 1985,
+      "bbr_boligareal_m2": 96,
+      "bbr_kaelderareal_m2": null,
+      "postnummer": "2600 Glostrup"
+    },
+    "Elmehusene 144": {
+      "bbr_opfoerelsesaar": 1968,
+      "bbr_ombygningsaar": 1985,
+      "bbr_boligareal_m2": 96,
+      "bbr_kaelderareal_m2": null,
+      "postnummer": "2600 Glostrup"
+    },
+    "Elmehusene 193": {
+      "bbr_opfoerelsesaar": 1968,
+      "bbr_ombygningsaar": 1983,
+      "bbr_boligareal_m2": 100,
+      "bbr_kaelderareal_m2": null,
+      "postnummer": "2600 Glostrup"
+    },
+    "Pilehusene 6": {
+      "bbr_opfoerelsesaar": 1973,
+      "bbr_ombygningsaar": 1998,
+      "bbr_boligareal_m2": 114,
+      "bbr_kaelderareal_m2": 57,
+      "postnummer": "2600 Glostrup"
+    },
+    "Pilehusene 152": {
+      "bbr_opfoerelsesaar": 1973,
+      "bbr_ombygningsaar": null,
+      "bbr_boligareal_m2": 114,
+      "bbr_kaelderareal_m2": 57,
+      "postnummer": "2600 Glostrup"
+    }
+  }
+}

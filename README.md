@@ -1,6 +1,6 @@
 # LT-screening, Fase 1
 
-Gennemskuelig implementering af **LTReady Del A** (A3 → A4 → A5) valideret mod 13 bekræftede boliger i Albertslund. Primært input er Peters egne LTP-screeningsark. Ground truth er den registrerede varmefladeydelse ved 70/40/20.
+Gennemskuelig implementering af **LTReady Del A** (A3 → A4 → A5) valideret mod 13 bekræftede boliger i Albertslund. Primært input er Peters egne LTP-screeningsark. Når Screening mangler opførelsesår, bruges dokumenteret BBR-år. Ground truth er den registrerede varmefladeydelse ved 70/40/20.
 
 Dashboardet har fem faner på dansk: overblik og validering, trin-for-trin inspektion, følsomhedsanalyse, datadækning og en klargjort fane til Del B/C.
 
@@ -16,6 +16,7 @@ lt_motor/
   validering.py             Scenarier S0–S9, nøgletal og datadækning
 data/
   excel_udtraek_13_boliger.json
+  bbr_6_boliger.json
   ground_truth_70_40_20_gulvvarme.csv
   samlet_varmesystem_overblik.csv
 resultater/                 Baseline, scenarier og beregningsspor
